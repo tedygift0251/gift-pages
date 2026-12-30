@@ -1,3 +1,4 @@
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -16,6 +17,43 @@ export default {
           success: true,
           database: "connected",
           result
+        });
+      } catch (error) {
+        return Response.json({
+          success: false,
+          error: error.message
+        }, { status: 500 });
+      }
+    }
+
+    if (url.pathname.startsWith("/api/gifts/") && request.method === "GET") {
+      try {
+        const slug = url.pathname.slice("/api/gifts/".length);
+
+        if (!slug || slug.includes("/")) {
+          return Response.json({
+            success: false,
+            error: "Noto‘g‘ri sovg‘a manzili"
+          }, { status: 400 });
+        }
+
+        const gift = await env.DB.prepare(`
+          SELECT id, slug, recipient_name, greeting_title,
+                 letter_text, closing_message, status
+          FROM gifts
+          WHERE slug = ? AND status = 'published'
+        `).bind(slug).first();
+
+        if (!gift) {
+          return Response.json({
+            success: false,
+            error: "Sovg‘a topilmadi"
+          }, { status: 404 });
+        }
+
+        return Response.json({
+          success: true,
+          gift
         });
       } catch (error) {
         return Response.json({
