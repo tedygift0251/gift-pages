@@ -9,5 +9,11 @@
       "database_name": "gift-pages-dp",
       "database_id": "6532ca44-9146-46fc-9011-0e730d19f239"
     }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "gift-pages-media"
+    }
   ]
 }
