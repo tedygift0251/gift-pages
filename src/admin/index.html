@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin panel</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f5f1fa;
+      margin: 0;
+      padding: 30px 16px;
+      color: #30283a;
+    }
+    main {
+      max-width: 500px;
+      margin: 40px auto;
+      background: white;
+      padding: 25px;
+      border-radius: 16px;
+      box-shadow: 0 5px 25px #0001;
+    }
+    input, textarea, button {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 12px;
+      margin: 8px 0;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      font: inherit;
+    }
+    button {
+      background: #7652a8;
+      color: white;
+      border: 0;
+      cursor: pointer;
+    }
+    #panel { display: none; }
+    #status { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+<main>
+  <h2>Gift Pages — Admin</h2>
+
+  <section id="login">
+    <p>Admin parolini kiriting</p>
+    <input id="password" type="password" placeholder="Maxfiy parol">
+    <button id="loginBtn">Kirish</button>
+  </section>
+
+  <section id="panel">
+    <h3>Yangi sovg‘a yaratish</h3>
+    <input id="slug" placeholder="Sahifa kodi (masalan: gift-001)">
+    <input id="recipient" placeholder="Qabul qiluvchi ismi">
+    <input id="greeting" placeholder="Tabrik sarlavhasi">
+    <textarea id="letter" placeholder="Tabrik maktubi"></textarea>
+    <textarea id="closing" placeholder="Yakuniy xabar"></textarea>
+    <button id="createBtn">Sovg‘a yaratish</button>
+  </section>
+
+  <p id="status"></p>
+</main>
+
+<script>
+  let adminPassword = "";
+
+  const statusBox = document.getElementById("status");
+
+  document.getElementById("loginBtn").onclick = async () => {
+    const password = document.getElementById("password").value;
+
+    if (!password) {
+      statusBox.textContent = "Parolni kiriting.";
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/admin/check", {
+        headers: { "X-Admin-Password": password }
+      });
+
+      if (!response.ok) {
+        statusBox.textContent = "Parol noto‘g‘ri yoki server tayyor emas.";
+        return;
+      }
+
+      adminPassword = password;
+      document.getElementById("login").style.display = "none";
+      document.getElementById("panel").style.display = "block";
+      statusBox.textContent = "Admin panelga xush kelibsiz!";
+    } catch {
+      statusBox.textContent = "Server bilan aloqa yo‘q.";
+    }
+  };
+
+  document.getElementById("createBtn").onclick = async () => {
+    const slug = document.getElementById("slug").value.trim();
+    const recipient = document.getElementById("recipient").value.trim();
+
+    if (!slug || !recipient) {
+      statusBox.textContent = "Sahifa kodi va ism majburiy.";
+      return;
+    }
+
+    try {
+      const response = await fetch("/api/gifts", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Admin-Password": adminPassword
+        },
+        body: JSON.stringify({
+          id: crypto.randomUUID(),
+          slug,
+          recipient_name: recipient,
+          greeting_title: document.getElementById("greeting").value,
+          letter_text: document.getElementById("letter").value,
+          closing_message: document.getElementById("closing").value
+        })
+      });
+
+      const result = await response.json();
+      statusBox.textContent = result.success
+        ? "Sovg‘a yaratildi: " + result.slug
+        : "Xatolik: " + (result.error || "Noma’lum xato");
+    } catch {
+      statusBox.textContent = "Server bilan aloqa yo‘q.";
+    }
+  };
+</script>
+</body>
+</html>
