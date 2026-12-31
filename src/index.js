@@ -1,5 +1,7 @@
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const SESSION_DURATION = 8 * 60 * 60 * 1000;
+const SESSION_COOKIE = "__Host-gift_admin";
 
 const ALLOWED_TYPES = {
   "image/jpeg": "jpg",
@@ -16,16 +18,101 @@ const ALLOWED_TYPES = {
 const MEDIA_KEY_REGEX =
   /^[a-f0-9-]+\.(jpg|jpeg|png|webp|gif|mp4|mp3|m4a|wav|ogg)$/i;
 
-function json(data, status = 200) {
+function json(data, status = 200, extraHeaders = {}) {
   return Response.json(data, {
     status,
-    headers: { "Cache-Control": "no-store" }
+    headers: {
+      "Cache-Control": "no-store",
+      ...extraHeaders
+    }
   });
 }
 
-function isAdmin(request, env) {
-  return Boolean(env.ADMIN_PASSWORD) &&
-    request.headers.get("X-Admin-Password") === env.ADMIN_PASSWORD;
+async function getSessionKey(env) {
+  return crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.ADMIN_PASSWORD),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign", "verify"]
+  );
+}
+
+function bytesToHex(bytes) {
+  return Array.from(bytes)
+    .map(byte => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function hexToBytes(hex) {
+  if (!/^[a-f0-9]{64}$/i.test(hex)) return null;
+
+  const bytes = new Uint8Array(32);
+
+  for (let i = 0; i < 32; i++) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+
+  return bytes;
+}
+
+async function createSessionCookie(env) {
+  const expires = Date.now() + SESSION_DURATION;
+  const message = String(expires);
+  const key = await getSessionKey(env);
+
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(message)
+  );
+
+  const token = message + "." + bytesToHex(new Uint8Array(signature));
+
+  return (
+    SESSION_COOKIE + "=" + token +
+    "; Path=/" +
+    "; HttpOnly" +
+    "; Secure" +
+    "; SameSite=Strict" +
+    "; Max-Age=" + Math.floor(SESSION_DURATION / 1000)
+  );
+}
+
+async function isAdmin(request, env) {
+  if (!env.ADMIN_PASSWORD) return false;
+
+  const cookieHeader = request.headers.get("Cookie") || "";
+  const match = cookieHeader.match(
+    new RegExp("(?:^|;\\s*)" + SESSION_COOKIE + "=([^;]+)")
+  );
+
+  if (!match) return false;
+
+  const parts = match[1].split(".");
+  if (parts.length !== 2) return false;
+
+  const expires = Number(parts[0]);
+
+  if (!Number.isSafeInteger(expires) || expires <= Date.now()) {
+    return false;
+  }
+
+  const signature = hexToBytes(parts[1]);
+  if (!signature) return false;
+
+  try {
+    const key = await getSessionKey(env);
+
+    return await crypto.subtle.verify(
+      "HMAC",
+      key,
+      signature,
+      new TextEncoder().encode(parts[0])
+    );
+  } catch {
+    return false;
+  }
 }
 
 function escapeHtml(value = "") {
@@ -210,11 +297,21 @@ hr{margin:25px 0;border:0;border-top:1px solid #eee}
 </main>
 
 <script>
-let adminPassword = "";
 let giftCache = [];
 
 const statusBox = document.getElementById("status");
-const headers = () => ({ "X-Admin-Password": adminPassword });
+
+// Cookie brauzer tomonidan avtomatik yuboriladi.
+const headers = () => ({});
+
+function showAdminPanel(message) {
+  document.getElementById("login").style.display = "none";
+  document.getElementById("panel").style.display = "block";
+
+  if (message) statusBox.textContent = message;
+
+  loadGifts();
+}
 
 document.getElementById("loginBtn").onclick = async () => {
   const password = document.getElementById("password").value;
@@ -225,25 +322,40 @@ document.getElementById("loginBtn").onclick = async () => {
   }
 
   try {
-    const response = await fetch("/api/admin/check", {
-      headers: { "X-Admin-Password": password }
+    const response = await fetch("/api/admin/login", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ password })
     });
 
-    if (!response.ok) {
+    const result = await response.json();
+
+    if (!response.ok || !result.success) {
       statusBox.textContent = "Parol noto‘g‘ri.";
       return;
     }
 
-    adminPassword = password;
-    document.getElementById("login").style.display = "none";
-    document.getElementById("panel").style.display = "block";
-    statusBox.textContent = "Admin panelga xush kelibsiz!";
-
-    await loadGifts();
+    document.getElementById("password").value = "";
+    showAdminPanel("Admin panelga xush kelibsiz!");
   } catch {
     statusBox.textContent = "Server bilan aloqa yo‘q.";
   }
 };
+
+// Sahifa yangilanganda mavjud cookie tekshiriladi.
+(async function restoreAdminSession() {
+  try {
+    const response = await fetch("/api/admin/check");
+
+    if (response.ok) {
+      showAdminPanel("Admin panelga xush kelibsiz!");
+    }
+  } catch {
+    statusBox.textContent = "Server bilan aloqa yo‘q.";
+  }
+})();
 
 function fillEditForm() {
   const id = document.getElementById("editGiftSelect").value;
@@ -277,7 +389,6 @@ function createLinkArea(gift, card) {
   input.type = "text";
   input.readOnly = true;
 
-  // Qisqa havola: /gift-001
   const link = location.origin + "/" + gift.slug;
   input.value = link;
 
@@ -328,7 +439,6 @@ function createLinkArea(gift, card) {
 }
 
 async function previewGift(giftId) {
-  // Oyna fetch boshlanishidan oldin ochiladi, popup bloklanmasligi uchun.
   const previewWindow = window.open("about:blank", "_blank");
 
   if (!previewWindow) {
@@ -724,7 +834,8 @@ export default {
     if (path === "/admin" && request.method === "GET") {
       return new Response(adminPage(), {
         headers: {
-          "Content-Type": "text/html; charset=utf-8"
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store"
         }
       });
     }
@@ -748,8 +859,39 @@ export default {
       }
     }
 
+    // Admin login: parol tekshiriladi va imzolangan cookie beriladi.
+    if (path === "/api/admin/login" && request.method === "POST") {
+      if (!env.ADMIN_PASSWORD) {
+        return json({
+          success: false,
+          error: "Admin paroli serverda sozlanmagan."
+        }, 500);
+      }
+
+      try {
+        const data = await request.json();
+
+        if (
+          typeof data.password !== "string" ||
+          data.password !== env.ADMIN_PASSWORD
+        ) {
+          return json({ success: false }, 401);
+        }
+
+        const cookie = await createSessionCookie(env);
+
+        return json(
+          { success: true },
+          200,
+          { "Set-Cookie": cookie }
+        );
+      } catch {
+        return json({ success: false }, 400);
+      }
+    }
+
     if (path === "/api/admin/check" && request.method === "GET") {
-      if (!isAdmin(request, env)) {
+      if (!(await isAdmin(request, env))) {
         return json({ success: false }, 401);
       }
 
@@ -757,7 +899,7 @@ export default {
     }
 
     if (path === "/api/admin/gifts" && request.method === "GET") {
-      if (!isAdmin(request, env)) {
+      if (!(await isAdmin(request, env))) {
         return json({ success: false }, 401);
       }
 
@@ -792,7 +934,7 @@ export default {
       path.startsWith("/api/admin/preview/") &&
       request.method === "GET"
     ) {
-      if (!isAdmin(request, env)) {
+      if (!(await isAdmin(request, env))) {
         return new Response("Ruxsat yo‘q", { status: 401 });
       }
 
@@ -834,7 +976,7 @@ export default {
     }
 
     if (path === "/api/gifts" && request.method === "POST") {
-      if (!isAdmin(request, env)) {
+      if (!(await isAdmin(request, env))) {
         return json({
           success: false,
           error: "Ruxsat yo‘q"
@@ -894,7 +1036,7 @@ export default {
     const giftManage = path.match(/^\/api\/gifts\/([^/]+)$/);
 
     if (giftManage && ["PUT", "DELETE"].includes(request.method)) {
-      if (!isAdmin(request, env)) {
+      if (!(await isAdmin(request, env))) {
         return json({
           success: false,
           error: "Ruxsat yo‘q"
@@ -1021,7 +1163,7 @@ export default {
     }
 
     if (path === "/api/media" && request.method === "POST") {
-      if (!isAdmin(request, env)) {
+      if (!(await isAdmin(request, env))) {
         return json({
           success: false,
           error: "Ruxsat yo‘q"
@@ -1086,7 +1228,7 @@ export default {
     );
 
     if (giftAction) {
-      if (!isAdmin(request, env)) {
+      if (!(await isAdmin(request, env))) {
         return json({
           success: false,
           error: "Ruxsat yo‘q"
