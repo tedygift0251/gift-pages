@@ -388,7 +388,7 @@ export default {
 
         if (action === "photos" && request.method === "POST") {
           const data = await request.json();
-          if (!data.key || !/^[a-f0-9-]+\\.(jpg|png|webp|gif)$/i.test(data.key)) {
+         if (!data.key || !/^[a-f0-9-]+\.(jpg|png|webp|gif)$/i.test(data.key)) {
             return json({ success: false, error: "Rasm fayli noto‘g‘ri" }, 400);
           }
           const imageUrl = url.origin + "/media/" + data.key;
@@ -430,7 +430,7 @@ export default {
 
     if (path.startsWith("/media/") && request.method === "GET") {
       const key = path.slice("/media/".length);
-      if (!/^[a-f0-9-]+\\.(jpg|png|webp|gif|mp4|mp3|m4a|wav|ogg)$/i.test(key)) {
+     if (!data.key || !/^[a-f0-9-]+\.(mp4|mp3|m4a|wav|ogg)$/i.test(data.key)) {
         return new Response("Fayl topilmadi", { status: 404 });
       }
 
