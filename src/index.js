@@ -21,9 +21,15 @@ function json(data, status = 200) {
 }
 
 function isAdmin(request, env) {
-  const password = env.ADMIN_PASSWORD;
-  return Boolean(password) &&
-    request.headers.get("X-Admin-Password") === password;
+  return Boolean(env.ADMIN_PASSWORD) &&
+    request.headers.get("X-Admin-Password") === env.ADMIN_PASSWORD;
+}
+
+function escapeHtml(value = "") {
+  return String(value).replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;",
+    '"': "&quot;", "'": "&#39;"
+  })[char]);
 }
 
 function adminPage() {
@@ -32,16 +38,18 @@ function adminPage() {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Gift Pages Admin</title>
+<title>Gift Pages — Admin</title>
 <style>
 *{box-sizing:border-box}
-body{font-family:Arial;background:#f5f1fa;margin:0;padding:20px;color:#30283a}
-main{max-width:600px;margin:30px auto;background:white;padding:25px;border-radius:16px}
-input,textarea,button{width:100%;padding:13px;margin:8px 0;border:1px solid #ddd;border-radius:8px;font:inherit}
+body{font-family:Arial;background:#f5f1fa;margin:0;padding:18px;color:#30283a}
+main{max-width:700px;margin:25px auto;background:white;padding:24px;border-radius:16px}
+input,textarea,select,button{width:100%;padding:12px;margin:7px 0;border:1px solid #ddd;border-radius:8px;font:inherit}
 button{background:#7652a8;color:white;border:0;cursor:pointer}
-h2{color:#7652a8}
+button.secondary{background:#eee;color:#30283a}
+.card{border:1px solid #eee;padding:14px;border-radius:10px;margin:12px 0}
 #panel{display:none}
 #status{white-space:pre-wrap}
+small{color:#777}
 </style>
 </head>
 <body>
@@ -52,24 +60,40 @@ h2{color:#7652a8}
 <input id="password" type="password" placeholder="Maxfiy parol">
 <button id="loginBtn">Kirish</button>
 </section>
+
 <section id="panel">
 <h3>Yangi sovg‘a yaratish</h3>
-<input id="slug" placeholder="Sahifa kodi: gift-001">
+<input id="slug" placeholder="Sahifa kodi: gift-004">
 <input id="recipient" placeholder="Qabul qiluvchi ismi">
 <input id="greeting" placeholder="Tabrik sarlavhasi">
 <textarea id="letter" placeholder="Tabrik maktubi"></textarea>
 <textarea id="closing" placeholder="Yakuniy xabar"></textarea>
 <button id="createBtn">Sovg‘a yaratish</button>
+
 <hr>
-<h3>Media yuklash</h3>
+<h3>Media yuklash va sovg‘aga biriktirish</h3>
+<select id="giftSelect"></select>
 <input id="mediaFile" type="file" accept="image/*,video/mp4,audio/*">
-<button id="uploadBtn">Faylni yuklash</button>
+<input id="mediaTitle" placeholder="Media nomi yoki rasm izohi">
+<select id="mediaType">
+<option value="photo">Rasm</option>
+<option value="video">Video</option>
+<option value="music">Musiqa</option>
+</select>
+<button id="uploadBtn">Yuklash va biriktirish</button>
+
+<hr>
+<h3>Sovg‘alar ro‘yxati</h3>
+<button class="secondary" id="refreshBtn">Ro‘yxatni yangilash</button>
+<div id="giftList"></div>
 </section>
 <p id="status"></p>
 </main>
+
 <script>
 let adminPassword = "";
 const statusBox = document.getElementById("status");
+const headers = () => ({ "X-Admin-Password": adminPassword });
 
 document.getElementById("loginBtn").onclick = async () => {
   const password = document.getElementById("password").value;
@@ -89,10 +113,66 @@ document.getElementById("loginBtn").onclick = async () => {
     document.getElementById("login").style.display = "none";
     document.getElementById("panel").style.display = "block";
     statusBox.textContent = "Admin panelga xush kelibsiz!";
+    await loadGifts();
   } catch {
     statusBox.textContent = "Server bilan aloqa yo‘q.";
   }
 };
+
+async function loadGifts() {
+  const response = await fetch("/api/admin/gifts", { headers: headers() });
+  const result = await response.json();
+  if (!response.ok || !result.success) {
+    statusBox.textContent = "Sovg‘alar ro‘yxatini olishda xatolik.";
+    return;
+  }
+
+  const select = document.getElementById("giftSelect");
+  const list = document.getElementById("giftList");
+  select.innerHTML = "";
+  list.innerHTML = "";
+
+  result.gifts.forEach(gift => {
+    const option = document.createElement("option");
+    option.value = gift.id;
+    option.textContent = gift.slug + " — " + gift.recipient_name;
+    select.appendChild(option);
+
+    const card = document.createElement("div");
+    card.className = "card";
+
+    const title = document.createElement("strong");
+    title.textContent = gift.slug + " — " + gift.recipient_name;
+
+    const state = document.createElement("p");
+    state.textContent = "Holati: " + gift.status;
+
+    const publish = document.createElement("button");
+    publish.textContent = gift.status === "published" ? "E’lonni bekor qilish" : "E’lon qilish";
+    publish.onclick = () => changeStatus(gift.id,
+      gift.status === "published" ? "unpublish" : "publish");
+
+    const link = document.createElement("a");
+    link.href = "/gift/" + encodeURIComponent(gift.slug);
+    link.target = "_blank";
+    link.textContent = "Sovg‘a sahifasini ochish";
+
+    card.append(title, state, publish, link);
+    list.appendChild(card);
+  });
+
+  if (!result.gifts.length) list.textContent = "Hozircha sovg‘alar yo‘q.";
+}
+
+async function changeStatus(id, action) {
+  const response = await fetch("/api/gifts/" + encodeURIComponent(id) + "/" + action, {
+    method: "POST",
+    headers: headers()
+  });
+  const result = await response.json();
+  statusBox.textContent = result.success ? "Holat yangilandi." : "Xatolik: " + result.error;
+  await loadGifts();
+}
 
 document.getElementById("createBtn").onclick = async () => {
   const slug = document.getElementById("slug").value.trim();
@@ -106,10 +186,7 @@ document.getElementById("createBtn").onclick = async () => {
   try {
     const response = await fetch("/api/gifts", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Admin-Password": adminPassword
-      },
+      headers: { ...headers(), "Content-Type": "application/json" },
       body: JSON.stringify({
         id: crypto.randomUUID(),
         slug,
@@ -123,6 +200,7 @@ document.getElementById("createBtn").onclick = async () => {
     statusBox.textContent = result.success
       ? "Sovg‘a yaratildi: " + result.slug
       : "Xatolik: " + (result.error || "Noma’lum xato");
+    if (result.success) await loadGifts();
   } catch {
     statusBox.textContent = "Server bilan aloqa yo‘q.";
   }
@@ -130,6 +208,13 @@ document.getElementById("createBtn").onclick = async () => {
 
 document.getElementById("uploadBtn").onclick = async () => {
   const file = document.getElementById("mediaFile").files[0];
+  const giftId = document.getElementById("giftSelect").value;
+  const type = document.getElementById("mediaType").value;
+
+  if (!giftId) {
+    statusBox.textContent = "Avval sovg‘a yarating.";
+    return;
+  }
   if (!file) {
     statusBox.textContent = "Avval fayl tanlang.";
     return;
@@ -138,23 +223,49 @@ document.getElementById("uploadBtn").onclick = async () => {
     statusBox.textContent = "Fayl 50 MB dan katta.";
     return;
   }
+
+  const expected = type === "photo" ? file.type.startsWith("image/")
+    : type === "video" ? file.type === "video/mp4"
+    : file.type.startsWith("audio/");
+
+  if (!expected) {
+    statusBox.textContent = "Tanlangan media turi mos emas.";
+    return;
+  }
+
   try {
-    const response = await fetch("/api/media", {
+    const upload = await fetch("/api/media", {
       method: "POST",
-      headers: {
-        "Content-Type": file.type,
-        "X-Admin-Password": adminPassword
-      },
+      headers: { ...headers(), "Content-Type": file.type },
       body: file
     });
-    const result = await response.json();
+    const uploaded = await upload.json();
+    if (!upload.ok || !uploaded.success) {
+      statusBox.textContent = "Yuklash xatosi: " + uploaded.error;
+      return;
+    }
+
+    const endpoint = type === "photo" ? "photos" : "media";
+    const body = type === "photo"
+      ? { key: uploaded.key, caption: document.getElementById("mediaTitle").value }
+      : { key: uploaded.key, media_type: type, title: document.getElementById("mediaTitle").value };
+
+    const attached = await fetch("/api/gifts/" + encodeURIComponent(giftId) + "/" + endpoint, {
+      method: "POST",
+      headers: { ...headers(), "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const result = await attached.json();
+
     statusBox.textContent = result.success
-      ? "Fayl yuklandi: " + result.url
-      : "Xatolik: " + (result.error || "Noma’lum xato");
+      ? "Fayl yuklandi va sovg‘aga biriktirildi: " + uploaded.url
+      : "Fayl yuklandi, lekin biriktirishda xatolik: " + result.error;
   } catch {
-    statusBox.textContent = "Yuklashda xatolik yuz berdi.";
+    statusBox.textContent = "Server bilan aloqa yoki yuklash xatosi.";
   }
 };
+
+document.getElementById("refreshBtn").onclick = loadGifts;
 </script>
 </body>
 </html>`;
@@ -177,9 +288,7 @@ export default {
 
     if (path === "/api/test-db" && request.method === "GET") {
       try {
-        const result = await env.DB.prepare(
-          "SELECT 1 AS test"
-        ).first();
+        const result = await env.DB.prepare("SELECT 1 AS test").first();
         return json({ success: true, database: "connected", result });
       } catch (error) {
         return json({ success: false, error: error.message }, 500);
@@ -187,27 +296,30 @@ export default {
     }
 
     if (path === "/api/admin/check" && request.method === "GET") {
-      if (!isAdmin(request, env)) {
-        return json({ success: false, error: "Parol noto‘g‘ri" }, 401);
-      }
+      if (!isAdmin(request, env)) return json({ success: false }, 401);
       return json({ success: true });
     }
 
-    if (path === "/api/gifts" && request.method === "POST") {
-      if (!isAdmin(request, env)) {
-        return json({ success: false, error: "Ruxsat yo‘q" }, 401);
+    if (path === "/api/admin/gifts" && request.method === "GET") {
+      if (!isAdmin(request, env)) return json({ success: false }, 401);
+      try {
+        const { results } = await env.DB.prepare(`
+          SELECT id, slug, recipient_name, status
+          FROM gifts ORDER BY created_at DESC
+        `).all();
+        return json({ success: true, gifts: results });
+      } catch (error) {
+        return json({ success: false, error: error.message }, 500);
       }
+    }
 
+    if (path === "/api/gifts" && request.method === "POST") {
+      if (!isAdmin(request, env)) return json({ success: false, error: "Ruxsat yo‘q" }, 401);
       try {
         const data = await request.json();
-
         if (!data.id || !data.slug || !data.recipient_name) {
-          return json({
-            success: false,
-            error: "id, slug va recipient_name majburiy"
-          }, 400);
+          return json({ success: false, error: "ID, sahifa kodi va ism majburiy" }, 400);
         }
-
         if (!/^[a-zA-Z0-9-]{1,80}$/.test(data.slug)) {
           return json({ success: false, error: "Sahifa kodi noto‘g‘ri" }, 400);
         }
@@ -218,61 +330,99 @@ export default {
             letter_text, closing_message, status
           ) VALUES (?, ?, ?, ?, ?, ?, 'draft')
         `).bind(
-          data.id,
-          data.slug,
-          data.recipient_name,
-          data.greeting_title || null,
-          data.letter_text || null,
+          data.id, data.slug, data.recipient_name,
+          data.greeting_title || null, data.letter_text || null,
           data.closing_message || null
         ).run();
 
-        return json({
-          success: true,
-          message: "Sovg‘a sahifasi yaratildi",
-          id: data.id,
-          slug: data.slug
-        });
+        return json({ success: true, id: data.id, slug: data.slug });
       } catch (error) {
         return json({ success: false, error: error.message }, 500);
       }
     }
 
     if (path === "/api/media" && request.method === "POST") {
-      if (!isAdmin(request, env)) {
-        return json({ success: false, error: "Ruxsat yo‘q" }, 401);
-      }
+      if (!isAdmin(request, env)) return json({ success: false, error: "Ruxsat yo‘q" }, 401);
 
-      const contentType = (request.headers.get("Content-Type") || "")
-        .split(";")[0].trim();
+      const contentType = (request.headers.get("Content-Type") || "").split(";")[0].trim();
       const extension = ALLOWED_TYPES[contentType];
-
-      if (!extension) {
-        return json({ success: false, error: "Fayl turi ruxsat etilmagan" }, 415);
-      }
+      if (!extension) return json({ success: false, error: "Fayl turi ruxsat etilmagan" }, 415);
 
       const declaredSize = Number(request.headers.get("Content-Length") || 0);
-      if (declaredSize > MAX_FILE_SIZE) {
-        return json({ success: false, error: "Fayl 50 MB dan katta" }, 413);
-      }
+      if (declaredSize > MAX_FILE_SIZE) return json({ success: false, error: "Fayl 50 MB dan katta" }, 413);
 
       try {
         const bytes = await request.arrayBuffer();
-
         if (bytes.byteLength > MAX_FILE_SIZE) {
           return json({ success: false, error: "Fayl 50 MB dan katta" }, 413);
         }
 
         const key = crypto.randomUUID() + "." + extension;
+        await env.MEDIA.put(key, bytes, { httpMetadata: { contentType } });
+        return json({ success: true, key, url: url.origin + "/media/" + key });
+      } catch (error) {
+        return json({ success: false, error: error.message }, 500);
+      }
+    }
 
-        await env.MEDIA.put(key, bytes, {
-          httpMetadata: { contentType }
-        });
+    const giftAction = path.match(/^\/api\/gifts\/([^/]+)\/(photos|media|publish|unpublish)$/);
+    if (giftAction) {
+      if (!isAdmin(request, env)) return json({ success: false, error: "Ruxsat yo‘q" }, 401);
 
-        return json({
-          success: true,
-          key,
-          url: url.origin + "/media/" + key
-        });
+      const giftId = decodeURIComponent(giftAction[1]);
+      const action = giftAction[2];
+
+      try {
+        const gift = await env.DB.prepare("SELECT id FROM gifts WHERE id = ?").bind(giftId).first();
+        if (!gift) return json({ success: false, error: "Sovg‘a topilmadi" }, 404);
+
+        if (action === "publish" && request.method === "POST") {
+          await env.DB.prepare("UPDATE gifts SET status='published', updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(giftId).run();
+          return json({ success: true });
+        }
+
+        if (action === "unpublish" && request.method === "POST") {
+          await env.DB.prepare("UPDATE gifts SET status='unpublished', updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(giftId).run();
+          return json({ success: true });
+        }
+
+        if (action === "photos" && request.method === "POST") {
+          const data = await request.json();
+          if (!data.key || !/^[a-f0-9-]+\\.(jpg|png|webp|gif)$/i.test(data.key)) {
+            return json({ success: false, error: "Rasm fayli noto‘g‘ri" }, 400);
+          }
+          const imageUrl = url.origin + "/media/" + data.key;
+          const order = await env.DB.prepare(
+            "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order FROM gift_photos WHERE gift_id=?"
+          ).bind(giftId).first();
+
+          await env.DB.prepare(`
+            INSERT INTO gift_photos (id, gift_id, image_url, caption, sort_order)
+            VALUES (?, ?, ?, ?, ?)
+          `).bind(crypto.randomUUID(), giftId, imageUrl, data.caption || null, order.next_order).run();
+
+          return json({ success: true });
+        }
+
+        if (action === "media" && request.method === "POST") {
+          const data = await request.json();
+          if (!data.key || !/^[a-f0-9-]+\\.(mp4|mp3|m4a|wav|ogg)$/i.test(data.key)) {
+            return json({ success: false, error: "Media fayli noto‘g‘ri" }, 400);
+          }
+          if (!["video", "music"].includes(data.media_type)) {
+            return json({ success: false, error: "Media turi noto‘g‘ri" }, 400);
+          }
+
+          await env.DB.prepare(`
+            INSERT INTO gift_media (id, gift_id, media_type, media_url, title)
+            VALUES (?, ?, ?, ?, ?)
+          `).bind(
+            crypto.randomUUID(), giftId, data.media_type,
+            url.origin + "/media/" + data.key, data.title || null
+          ).run();
+
+          return json({ success: true });
+        }
       } catch (error) {
         return json({ success: false, error: error.message }, 500);
       }
@@ -280,46 +430,108 @@ export default {
 
     if (path.startsWith("/media/") && request.method === "GET") {
       const key = path.slice("/media/".length);
-
-      if (!/^[a-f0-9-]+\.(jpg|png|webp|gif|mp4|mp3|m4a|wav|ogg)$/i.test(key)) {
+      if (!/^[a-f0-9-]+\\.(jpg|png|webp|gif|mp4|mp3|m4a|wav|ogg)$/i.test(key)) {
         return new Response("Fayl topilmadi", { status: 404 });
       }
 
       const object = await env.MEDIA.get(key);
-      if (!object) {
-        return new Response("Fayl topilmadi", { status: 404 });
-      }
+      if (!object) return new Response("Fayl topilmadi", { status: 404 });
 
       const headers = new Headers();
       object.writeHttpMetadata(headers);
       headers.set("ETag", object.httpEtag);
       headers.set("Cache-Control", "public, max-age=86400");
-
       return new Response(object.body, { headers });
     }
 
     if (path.startsWith("/api/gifts/") && request.method === "GET") {
+      const slug = path.slice("/api/gifts/".length);
+      if (!slug || slug.includes("/")) return json({ success: false }, 400);
+
       try {
-        const slug = path.slice("/api/gifts/".length);
-
-        if (!slug || slug.includes("/")) {
-          return json({ success: false, error: "Noto‘g‘ri manzil" }, 400);
-        }
-
         const gift = await env.DB.prepare(`
           SELECT id, slug, recipient_name, greeting_title,
                  letter_text, closing_message, status
-          FROM gifts
-          WHERE slug = ? AND status = 'published'
+          FROM gifts WHERE slug=? AND status='published'
         `).bind(slug).first();
 
-        if (!gift) {
-          return json({ success: false, error: "Sovg‘a topilmadi" }, 404);
-        }
+        if (!gift) return json({ success: false, error: "Sovg‘a topilmadi" }, 404);
 
-        return json({ success: true, gift });
+        const photos = await env.DB.prepare(`
+          SELECT image_url, caption, sort_order
+          FROM gift_photos WHERE gift_id=? ORDER BY sort_order
+        `).bind(gift.id).all();
+
+        const media = await env.DB.prepare(`
+          SELECT media_type, media_url, title
+          FROM gift_media WHERE gift_id=? ORDER BY created_at
+        `).bind(gift.id).all();
+
+        return json({ success: true, gift, photos: photos.results, media: media.results });
       } catch (error) {
         return json({ success: false, error: error.message }, 500);
+      }
+    }
+
+    if (path.startsWith("/gift/") && request.method === "GET") {
+      const slug = path.slice("/gift/".length);
+      if (!slug || slug.includes("/")) return new Response("Sovg‘a topilmadi", { status: 404 });
+
+      try {
+        const gift = await env.DB.prepare(`
+          SELECT id, slug, recipient_name, greeting_title,
+                 letter_text, closing_message
+          FROM gifts WHERE slug=? AND status='published'
+        `).bind(slug).first();
+
+        if (!gift) return new Response("Sovg‘a topilmadi", { status: 404 });
+
+        const photos = await env.DB.prepare(`
+          SELECT image_url, caption FROM gift_photos
+          WHERE gift_id=? ORDER BY sort_order
+        `).bind(gift.id).all();
+
+        const media = await env.DB.prepare(`
+          SELECT media_type, media_url, title FROM gift_media
+          WHERE gift_id=? ORDER BY created_at
+        `).bind(gift.id).all();
+
+        const photoHtml = photos.results.map(photo =>
+          '<figure><img src="' + escapeHtml(photo.image_url) +
+          '" alt="Sovg‘a rasmi"><figcaption>' +
+          escapeHtml(photo.caption || "") + '</figcaption></figure>'
+        ).join("");
+
+        const mediaHtml = media.results.map(item =>
+          item.media_type === "video"
+            ? '<video controls playsinline src="' + escapeHtml(item.media_url) + '"></video>'
+            : '<audio controls src="' + escapeHtml(item.media_url) + '"></audio>'
+        ).join("");
+
+        const page = `<!DOCTYPE html>
+<html lang="uz"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(gift.greeting_title || "Siz uchun sovg‘a")}</title>
+<style>
+body{margin:0;padding:25px 15px;background:#faf5f5;color:#493943;font-family:Georgia,serif;text-align:center}
+main{max-width:700px;margin:25px auto;background:#fff;padding:28px;border-radius:20px}
+h1{color:#9b647d}p{line-height:1.8;white-space:pre-wrap}
+.gallery figure{margin:20px 0}.gallery img,video{width:100%;max-width:560px;border-radius:14px}
+figcaption{margin:8px}audio{display:block;margin:18px auto;max-width:100%}
+</style></head><body><main>
+<h1>${escapeHtml(gift.greeting_title || "Siz uchun sovg‘a")}</h1>
+<h2>${escapeHtml(gift.recipient_name)}</h2>
+<p>${escapeHtml(gift.letter_text || "")}</p>
+<div class="gallery">${photoHtml}</div>
+<div>${mediaHtml}</div>
+<p>${escapeHtml(gift.closing_message || "")}</p>
+</main></body></html>`;
+
+        return new Response(page, {
+          headers: { "Content-Type": "text/html; charset=utf-8" }
+        });
+      } catch (error) {
+        return new Response("Server xatosi", { status: 500 });
       }
     }
 
