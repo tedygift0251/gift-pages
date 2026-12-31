@@ -13,6 +13,9 @@ const ALLOWED_TYPES = {
   "audio/ogg": "ogg"
 };
 
+const MEDIA_KEY_REGEX =
+  /^[a-f0-9-]+\.(jpg|jpeg|png|webp|gif|mp4|mp3|m4a|wav|ogg)$/i;
+
 function json(data, status = 200) {
   return Response.json(data, {
     status,
@@ -49,10 +52,13 @@ main{max-width:700px;margin:25px auto;background:white;padding:24px;border-radiu
 input,textarea,select,button{width:100%;padding:12px;margin:7px 0;border:1px solid #ddd;border-radius:8px;font:inherit}
 button{background:#7652a8;color:white;border:0;cursor:pointer}
 button.secondary{background:#eee;color:#30283a}
+button.danger{background:#bd3d50}
 .card{border:1px solid #eee;padding:14px;border-radius:10px;margin:12px 0}
 #panel{display:none}
 #status{white-space:pre-wrap}
 small{color:#777}
+a{display:inline-block;margin:8px 0;color:#7652a8}
+hr{margin:25px 0;border:0;border-top:1px solid #eee}
 </style>
 </head>
 <body>
@@ -65,7 +71,8 @@ small{color:#777}
 <button id="loginBtn">Kirish</button>
 </section>
 
-<section id="panel">
+<section id="panel" style="display:none">
+
 <h3>Yangi sovg‘a yaratish</h3>
 <input id="slug" placeholder="Sahifa kodi: gift-004">
 <input id="recipient" placeholder="Qabul qiluvchi ismi">
@@ -73,6 +80,16 @@ small{color:#777}
 <textarea id="letter" placeholder="Tabrik maktubi"></textarea>
 <textarea id="closing" placeholder="Yakuniy xabar"></textarea>
 <button id="createBtn">Sovg‘a yaratish</button>
+
+<hr>
+<h3>Sovg‘ani tahrirlash</h3>
+<p><small>Tahrir qilmoqchi bo‘lgan sovg‘ani tanlang.</small></p>
+<select id="editGiftSelect"></select>
+<input id="editRecipient" placeholder="Qabul qiluvchi ismi">
+<input id="editGreeting" placeholder="Tabrik sarlavhasi">
+<textarea id="editLetter" placeholder="Tabrik maktubi"></textarea>
+<textarea id="editClosing" placeholder="Yakuniy xabar"></textarea>
+<button id="saveEditBtn">O‘zgarishlarni saqlash</button>
 
 <hr>
 <h3>Media yuklash va sovg‘aga biriktirish</h3>
@@ -99,6 +116,8 @@ small{color:#777}
 
 <script>
 let adminPassword = "";
+let giftCache = [];
+
 const statusBox = document.getElementById("status");
 const headers = () => ({ "X-Admin-Password": adminPassword });
 
@@ -131,79 +150,215 @@ document.getElementById("loginBtn").onclick = async () => {
   }
 };
 
+function fillEditForm() {
+  const id = document.getElementById("editGiftSelect").value;
+  const gift = giftCache.find(item => item.id === id);
+
+  if (!gift) return;
+
+  document.getElementById("editRecipient").value =
+    gift.recipient_name || "";
+
+  document.getElementById("editGreeting").value =
+    gift.greeting_title || "";
+
+  document.getElementById("editLetter").value =
+    gift.letter_text || "";
+
+  document.getElementById("editClosing").value =
+    gift.closing_message || "";
+}
+
 async function loadGifts() {
-  const response = await fetch("/api/admin/gifts", {
-    headers: headers()
-  });
+  try {
+    const response = await fetch("/api/admin/gifts", {
+      headers: headers()
+    });
 
-  const result = await response.json();
+    const result = await response.json();
 
-  if (!response.ok || !result.success) {
-    statusBox.textContent = "Sovg‘alar ro‘yxatini olishda xatolik.";
-    return;
-  }
+    if (!response.ok || !result.success) {
+      statusBox.textContent = "Sovg‘alar ro‘yxatini olishda xatolik.";
+      return;
+    }
 
-  const select = document.getElementById("giftSelect");
-  const list = document.getElementById("giftList");
+    giftCache = result.gifts || [];
 
-  select.innerHTML = "";
-  list.innerHTML = "";
+    const select = document.getElementById("giftSelect");
+    const editSelect = document.getElementById("editGiftSelect");
+    const list = document.getElementById("giftList");
 
-  result.gifts.forEach(gift => {
-    const option = document.createElement("option");
-    option.value = gift.id;
-    option.textContent = gift.slug + " — " + gift.recipient_name;
-    select.appendChild(option);
+    select.innerHTML = "";
+    editSelect.innerHTML = "";
+    list.innerHTML = "";
 
-    const card = document.createElement("div");
-    card.className = "card";
+    giftCache.forEach(gift => {
+      const option = document.createElement("option");
+      option.value = gift.id;
+      option.textContent = gift.slug + " — " + gift.recipient_name;
+      select.appendChild(option);
 
-    const title = document.createElement("strong");
-    title.textContent = gift.slug + " — " + gift.recipient_name;
+      const editOption = document.createElement("option");
+      editOption.value = gift.id;
+      editOption.textContent = gift.slug + " — " + gift.recipient_name;
+      editSelect.appendChild(editOption);
 
-    const state = document.createElement("p");
-    state.textContent = "Holati: " + gift.status;
+      const card = document.createElement("div");
+      card.className = "card";
 
-    const publish = document.createElement("button");
-    publish.textContent = gift.status === "published"
-      ? "E’lonni bekor qilish"
-      : "E’lon qilish";
+      const title = document.createElement("strong");
+      title.textContent = gift.slug + " — " + gift.recipient_name;
 
-    publish.onclick = () => changeStatus(
-      gift.id,
-      gift.status === "published" ? "unpublish" : "publish"
-    );
+      const state = document.createElement("p");
+      state.textContent = "Holati: " + gift.status;
 
-    const link = document.createElement("a");
-    link.href = "/gift/" + encodeURIComponent(gift.slug);
-    link.target = "_blank";
-    link.textContent = "Sovg‘a sahifasini ochish";
+      const publish = document.createElement("button");
+      publish.textContent = gift.status === "published"
+        ? "E’lonni bekor qilish"
+        : "E’lon qilish";
 
-    card.append(title, state, publish, link);
-    list.appendChild(card);
-  });
+      publish.onclick = () => changeStatus(
+        gift.id,
+        gift.status === "published" ? "unpublish" : "publish"
+      );
 
-  if (!result.gifts.length) {
-    list.textContent = "Hozircha sovg‘alar yo‘q.";
+      const edit = document.createElement("button");
+      edit.className = "secondary";
+      edit.textContent = "Tahrirlash";
+
+      edit.onclick = () => {
+        editSelect.value = gift.id;
+        fillEditForm();
+        document.getElementById("editRecipient").scrollIntoView({
+          behavior: "smooth",
+          block: "center"
+        });
+      };
+
+      const link = document.createElement("a");
+      link.href = "/gift/" + encodeURIComponent(gift.slug);
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "Sovg‘a sahifasini ochish";
+
+      const remove = document.createElement("button");
+      remove.className = "danger";
+      remove.textContent = "Sovg‘ani o‘chirish";
+      remove.onclick = () => deleteGift(gift.id, gift.slug);
+
+      card.append(title, state, publish, edit, remove, link);
+      list.appendChild(card);
+    });
+
+    if (!giftCache.length) {
+      list.textContent = "Hozircha sovg‘alar yo‘q.";
+    } else {
+      fillEditForm();
+    }
+  } catch {
+    statusBox.textContent = "Server bilan aloqa yo‘q.";
   }
 }
 
+document.getElementById("editGiftSelect").onchange = fillEditForm;
+
 async function changeStatus(id, action) {
-  const response = await fetch(
-    "/api/gifts/" + encodeURIComponent(id) + "/" + action,
-    {
-      method: "POST",
-      headers: headers()
-    }
+  try {
+    const response = await fetch(
+      "/api/gifts/" + encodeURIComponent(id) + "/" + action,
+      {
+        method: "POST",
+        headers: headers()
+      }
+    );
+
+    const result = await response.json();
+
+    statusBox.textContent = result.success
+      ? "Holat yangilandi."
+      : "Xatolik: " + result.error;
+
+    await loadGifts();
+  } catch {
+    statusBox.textContent = "Server bilan aloqa yo‘q.";
+  }
+}
+
+document.getElementById("saveEditBtn").onclick = async () => {
+  const id = document.getElementById("editGiftSelect").value;
+
+  if (!id) {
+    statusBox.textContent = "Tahrirlash uchun sovg‘ani tanlang.";
+    return;
+  }
+
+  const recipient = document.getElementById("editRecipient").value.trim();
+
+  if (!recipient) {
+    statusBox.textContent = "Qabul qiluvchi ismi majburiy.";
+    return;
+  }
+
+  try {
+    const response = await fetch(
+      "/api/gifts/" + encodeURIComponent(id),
+      {
+        method: "PUT",
+        headers: {
+          ...headers(),
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          recipient_name: recipient,
+          greeting_title: document.getElementById("editGreeting").value,
+          letter_text: document.getElementById("editLetter").value,
+          closing_message: document.getElementById("editClosing").value
+        })
+      }
+    );
+
+    const result = await response.json();
+
+    statusBox.textContent = result.success
+      ? "Sovg‘a ma’lumotlari yangilandi."
+      : "Xatolik: " + (result.error || "Noma’lum xato");
+
+    if (result.success) await loadGifts();
+  } catch {
+    statusBox.textContent = "Server bilan aloqa yo‘q.";
+  }
+};
+
+async function deleteGift(id, slug) {
+  const confirmed = confirm(
+    "Haqiqatan ham " + slug + " sovg‘asini o‘chirmoqchimisiz?\\n\\n" +
+    "Bu amalni ortga qaytarib bo‘lmaydi. Sovg‘aga bog‘langan media yozuvlari ham o‘chiriladi."
   );
 
-  const result = await response.json();
+  if (!confirmed) {
+    statusBox.textContent = "O‘chirish bekor qilindi.";
+    return;
+  }
 
-  statusBox.textContent = result.success
-    ? "Holat yangilandi."
-    : "Xatolik: " + result.error;
+  try {
+    const response = await fetch(
+      "/api/gifts/" + encodeURIComponent(id),
+      {
+        method: "DELETE",
+        headers: headers()
+      }
+    );
 
-  await loadGifts();
+    const result = await response.json();
+
+    statusBox.textContent = result.success
+      ? "Sovg‘a o‘chirildi."
+      : "O‘chirish xatosi: " + (result.error || "Noma’lum xato");
+
+    if (result.success) await loadGifts();
+  } catch {
+    statusBox.textContent = "Server bilan aloqa yoki o‘chirish xatosi.";
+  }
 }
 
 document.getElementById("createBtn").onclick = async () => {
@@ -238,7 +393,14 @@ document.getElementById("createBtn").onclick = async () => {
       ? "Sovg‘a yaratildi: " + result.slug
       : "Xatolik: " + (result.error || "Noma’lum xato");
 
-    if (result.success) await loadGifts();
+    if (result.success) {
+      document.getElementById("slug").value = "";
+      document.getElementById("recipient").value = "";
+      document.getElementById("greeting").value = "";
+      document.getElementById("letter").value = "";
+      document.getElementById("closing").value = "";
+      await loadGifts();
+    }
   } catch {
     statusBox.textContent = "Server bilan aloqa yo‘q.";
   }
@@ -323,6 +485,10 @@ document.getElementById("uploadBtn").onclick = async () => {
       ? "Fayl yuklandi va sovg‘aga biriktirildi: " + uploaded.url
       : "Fayl yuklandi, lekin biriktirishda xatolik: " + result.error;
 
+    if (result.success) {
+      document.getElementById("mediaFile").value = "";
+      document.getElementById("mediaTitle").value = "";
+    }
   } catch {
     statusBox.textContent = "Server bilan aloqa yoki yuklash xatosi.";
   }
@@ -385,7 +551,14 @@ export default {
 
       try {
         const { results } = await env.DB.prepare(`
-          SELECT id, slug, recipient_name, status
+          SELECT
+            id,
+            slug,
+            recipient_name,
+            greeting_title,
+            letter_text,
+            closing_message,
+            status
           FROM gifts
           ORDER BY created_at DESC
         `).all();
@@ -451,6 +624,139 @@ export default {
           id: data.id,
           slug: data.slug
         });
+      } catch (error) {
+        return json({
+          success: false,
+          error: error.message
+        }, 500);
+      }
+    }
+
+    // Sovg‘ani tahrirlash yoki o‘chirish
+    const giftManage = path.match(/^\/api\/gifts\/([^/]+)$/);
+
+    if (giftManage && ["PUT", "DELETE"].includes(request.method)) {
+      if (!isAdmin(request, env)) {
+        return json({
+          success: false,
+          error: "Ruxsat yo‘q"
+        }, 401);
+      }
+
+      const giftId = decodeURIComponent(giftManage[1]);
+
+      try {
+        const gift = await env.DB.prepare(
+          "SELECT id FROM gifts WHERE id = ?"
+        ).bind(giftId).first();
+
+        if (!gift) {
+          return json({
+            success: false,
+            error: "Sovg‘a topilmadi"
+          }, 404);
+        }
+
+        if (request.method === "PUT") {
+          const data = await request.json();
+
+          if (
+            typeof data.recipient_name !== "string" ||
+            !data.recipient_name.trim()
+          ) {
+            return json({
+              success: false,
+              error: "Qabul qiluvchi ismi majburiy"
+            }, 400);
+          }
+
+          await env.DB.prepare(`
+            UPDATE gifts
+            SET recipient_name = ?,
+                greeting_title = ?,
+                letter_text = ?,
+                closing_message = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).bind(
+            data.recipient_name.trim(),
+            data.greeting_title || null,
+            data.letter_text || null,
+            data.closing_message || null,
+            giftId
+          ).run();
+
+          return json({ success: true });
+        }
+
+        if (request.method === "DELETE") {
+          // Avval sovg‘aga tegishli media kalitlarini yig‘amiz.
+          const photos = await env.DB.prepare(`
+            SELECT image_url
+            FROM gift_photos
+            WHERE gift_id = ?
+          `).bind(giftId).all();
+
+          const media = await env.DB.prepare(`
+            SELECT media_url
+            FROM gift_media
+            WHERE gift_id = ?
+          `).bind(giftId).all();
+
+          const keys = new Set();
+
+          for (const item of [
+            ...photos.results,
+            ...media.results
+          ]) {
+            try {
+              const mediaUrl = new URL(
+                item.image_url || item.media_url
+              );
+
+              if (mediaUrl.pathname.startsWith("/media/")) {
+                const key = mediaUrl.pathname.slice("/media/".length);
+
+                if (MEDIA_KEY_REGEX.test(key)) {
+                  keys.add(key);
+                }
+              }
+            } catch {
+              // Noto‘g‘ri media URL bo‘lsa, uni o‘tkazib yuboramiz.
+            }
+          }
+
+          // Bog‘langan ma’lumotlarni avval D1 dan o‘chiramiz.
+          await env.DB.prepare(
+            "DELETE FROM gift_photos WHERE gift_id = ?"
+          ).bind(giftId).run();
+
+          await env.DB.prepare(
+            "DELETE FROM gift_media WHERE gift_id = ?"
+          ).bind(giftId).run();
+
+          await env.DB.prepare(
+            "DELETE FROM nfc_tags WHERE gift_id = ?"
+          ).bind(giftId).run();
+
+          await env.DB.prepare(
+            "DELETE FROM gifts WHERE id = ?"
+          ).bind(giftId).run();
+
+          // D1 yozuvlari o‘chirilgach, R2 fayllarini ham tozalashga harakat qilamiz.
+          const cleanup = await Promise.allSettled(
+            [...keys].map(key => env.MEDIA.delete(key))
+          );
+
+          const cleanupFailed = cleanup.some(
+            result => result.status === "rejected"
+          );
+
+          return json({
+            success: true,
+            mediaCleanupWarning: cleanupFailed
+          });
+        }
       } catch (error) {
         return json({
           success: false,
@@ -659,9 +965,7 @@ export default {
     if (path.startsWith("/media/") && request.method === "GET") {
       const key = path.slice("/media/".length);
 
-      if (
-        !/^[a-f0-9-]+\.(jpg|jpeg|png|webp|gif|mp4|mp3|m4a|wav|ogg)$/i.test(key)
-      ) {
+      if (!MEDIA_KEY_REGEX.test(key)) {
         return new Response("Fayl topilmadi", { status: 404 });
       }
 
