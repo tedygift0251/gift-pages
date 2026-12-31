@@ -38,6 +38,89 @@ function escapeHtml(value = "") {
   })[char]);
 }
 
+// Sovg‘a sahifasini yaratish: preview va ommaviy sahifa uchun umumiy funksiya.
+async function renderGiftPage(env, gift, origin) {
+  const photos = await env.DB.prepare(`
+    SELECT image_url, caption
+    FROM gift_photos
+    WHERE gift_id=?
+    ORDER BY sort_order
+  `).bind(gift.id).all();
+
+  const media = await env.DB.prepare(`
+    SELECT media_type, media_url, title
+    FROM gift_media
+    WHERE gift_id=?
+    ORDER BY created_at
+  `).bind(gift.id).all();
+
+  const photoHtml = photos.results.map(photo =>
+    '<figure><img src="' + escapeHtml(photo.image_url) +
+    '" alt="Sovg‘a rasmi"><figcaption>' +
+    escapeHtml(photo.caption || "") +
+    '</figcaption></figure>'
+  ).join("");
+
+  const mediaHtml = media.results.map(item =>
+    item.media_type === "video"
+      ? '<video controls playsinline src="' +
+        escapeHtml(item.media_url) + '"></video>'
+      : '<audio controls src="' +
+        escapeHtml(item.media_url) + '"></audio>'
+  ).join("");
+
+  return `<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(gift.greeting_title || "Siz uchun sovg‘a")}</title>
+<style>
+*{box-sizing:border-box}
+body{
+  margin:0;
+  padding:25px 15px;
+  background:#faf5f5;
+  color:#493943;
+  font-family:Georgia,serif;
+  text-align:center
+}
+main{
+  max-width:700px;
+  margin:25px auto;
+  background:#fff;
+  padding:28px;
+  border-radius:20px
+}
+h1{color:#9b647d}
+p{line-height:1.8;white-space:pre-wrap}
+.gallery figure{margin:20px 0}
+.gallery img,video{
+  width:100%;
+  max-width:560px;
+  border-radius:14px
+}
+figcaption{margin:8px}
+audio{
+  display:block;
+  margin:18px auto;
+  max-width:100%
+}
+</style>
+</head>
+<body>
+<main>
+<h1>${escapeHtml(gift.greeting_title || "Siz uchun sovg‘a")}</h1>
+<h2>${escapeHtml(gift.recipient_name)}</h2>
+<p>${escapeHtml(gift.letter_text || "")}</p>
+<div class="gallery">${photoHtml}</div>
+<div>${mediaHtml}</div>
+<p>${escapeHtml(gift.closing_message || "")}</p>
+</main>
+</body>
+</html>`;
+}
+
 function adminPage() {
   return `<!DOCTYPE html>
 <html lang="uz">
@@ -53,12 +136,24 @@ input,textarea,select,button{width:100%;padding:12px;margin:7px 0;border:1px sol
 button{background:#7652a8;color:white;border:0;cursor:pointer}
 button.secondary{background:#eee;color:#30283a}
 button.danger{background:#bd3d50}
+button.success{background:#32845b}
 .card{border:1px solid #eee;padding:14px;border-radius:10px;margin:12px 0}
 #panel{display:none}
 #status{white-space:pre-wrap}
 small{color:#777}
-a{display:inline-block;margin:8px 0;color:#7652a8}
+a{display:inline-block;margin:8px 0;color:#7652a8;word-break:break-all}
 hr{margin:25px 0;border:0;border-top:1px solid #eee}
+.gift-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:12px}
+.gift-actions button{margin:0}
+.gift-link-area{display:none;background:#f7f3fb;padding:12px;border-radius:10px;margin-top:12px}
+.gift-link-area input{background:white}
+.qr-area{text-align:center;margin-top:12px}
+.qr-area img{width:220px;height:220px;max-width:100%;background:white;padding:8px;border:1px solid #eee;border-radius:8px}
+.copy-btn{background:#32845b}
+@media(max-width:450px){
+  main{padding:16px}
+  .gift-actions{grid-template-columns:1fr}
+}
 </style>
 </head>
 <body>
@@ -169,6 +264,105 @@ function fillEditForm() {
     gift.closing_message || "";
 }
 
+// Havola va QR kod maydonlarini yaratish.
+function createLinkArea(gift, card) {
+  const area = document.createElement("div");
+  area.className = "gift-link-area";
+  area.style.display = "block";
+
+  const label = document.createElement("p");
+  label.textContent = "Sovg‘a havolasi:";
+
+  const input = document.createElement("input");
+  input.type = "text";
+  input.readOnly = true;
+
+  // Qisqa havola: /gift-001
+  const link = location.origin + "/" + gift.slug;
+  input.value = link;
+
+  const copy = document.createElement("button");
+  copy.className = "copy-btn";
+  copy.textContent = "Silkani nusxalash";
+
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      statusBox.textContent = "Silka nusxalandi!";
+    } catch {
+      input.select();
+      statusBox.textContent = "Silkani nusxalash uchun matnni belgilang.";
+    }
+  };
+
+  const qrButton = document.createElement("button");
+  qrButton.className = "secondary";
+  qrButton.textContent = "Silkani QR kod qilish";
+
+  const qrArea = document.createElement("div");
+  qrArea.className = "qr-area";
+
+  qrButton.onclick = () => {
+    qrArea.innerHTML = "";
+
+    const qrImage = document.createElement("img");
+    qrImage.alt = "Sovg‘a QR kodi";
+
+    qrImage.src =
+      "https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=" +
+      encodeURIComponent(link);
+
+    const download = document.createElement("a");
+    download.textContent = "QR kodni yuklab olish";
+    download.href = qrImage.src;
+    download.target = "_blank";
+    download.rel = "noopener";
+    download.download = gift.slug + "-qr.png";
+
+    qrArea.append(qrImage, document.createElement("br"), download);
+    statusBox.textContent = "QR kod tayyorlanmoqda.";
+  };
+
+  area.append(label, input, copy, qrButton, qrArea);
+  card.appendChild(area);
+}
+
+async function previewGift(giftId) {
+  // Oyna fetch boshlanishidan oldin ochiladi, popup bloklanmasligi uchun.
+  const previewWindow = window.open("about:blank", "_blank");
+
+  if (!previewWindow) {
+    statusBox.textContent = "Brauzer yangi oynani ochishga ruxsat bermadi.";
+    return;
+  }
+
+  previewWindow.document.write(
+    "<p style='font-family:Arial;padding:30px'>Sovg‘a yuklanmoqda...</p>"
+  );
+
+  try {
+    const response = await fetch(
+      "/api/admin/preview/" + encodeURIComponent(giftId),
+      { headers: headers() }
+    );
+
+    if (!response.ok) {
+      previewWindow.close();
+      statusBox.textContent = "Ko‘rish sahifasini ochishda xatolik.";
+      return;
+    }
+
+    const html = await response.text();
+    previewWindow.document.open();
+    previewWindow.document.write(html);
+    previewWindow.document.close();
+
+  } catch {
+    previewWindow.close();
+    statusBox.textContent = "Server bilan aloqa yo‘q.";
+  }
+}
+
 async function loadGifts() {
   try {
     const response = await fetch("/api/admin/gifts", {
@@ -212,7 +406,30 @@ async function loadGifts() {
       const state = document.createElement("p");
       state.textContent = "Holati: " + gift.status;
 
+      const actions = document.createElement("div");
+      actions.className = "gift-actions";
+
+      const preview = document.createElement("button");
+      preview.textContent = "Ko‘rish";
+      preview.onclick = () => previewGift(gift.id);
+
+      const linkButton = document.createElement("button");
+      linkButton.className = "success";
+      linkButton.textContent = "Silka chiqarish";
+
+      linkButton.onclick = () => {
+        const existing = card.querySelector(".gift-link-area");
+
+        if (existing) {
+          existing.style.display =
+            existing.style.display === "none" ? "block" : "none";
+        } else {
+          createLinkArea(gift, card);
+        }
+      };
+
       const publish = document.createElement("button");
+      publish.className = "secondary";
       publish.textContent = gift.status === "published"
         ? "E’lonni bekor qilish"
         : "E’lon qilish";
@@ -235,18 +452,13 @@ async function loadGifts() {
         });
       };
 
-      const link = document.createElement("a");
-      link.href = "/gift/" + encodeURIComponent(gift.slug);
-      link.target = "_blank";
-      link.rel = "noopener";
-      link.textContent = "Sovg‘a sahifasini ochish";
-
       const remove = document.createElement("button");
       remove.className = "danger";
       remove.textContent = "Sovg‘ani o‘chirish";
       remove.onclick = () => deleteGift(gift.id, gift.slug);
 
-      card.append(title, state, publish, edit, remove, link);
+      actions.append(preview, linkButton, publish, edit, remove);
+      card.append(title, state, actions);
       list.appendChild(card);
     });
 
@@ -575,6 +787,52 @@ export default {
       }
     }
 
+    // Admin uchun preview: draft va published sovg‘alarni ko‘rsatadi.
+    if (
+      path.startsWith("/api/admin/preview/") &&
+      request.method === "GET"
+    ) {
+      if (!isAdmin(request, env)) {
+        return new Response("Ruxsat yo‘q", { status: 401 });
+      }
+
+      const giftId = decodeURIComponent(
+        path.slice("/api/admin/preview/".length)
+      );
+
+      try {
+        const gift = await env.DB.prepare(`
+          SELECT
+            id,
+            slug,
+            recipient_name,
+            greeting_title,
+            letter_text,
+            closing_message
+          FROM gifts
+          WHERE id=?
+        `).bind(giftId).first();
+
+        if (!gift) {
+          return new Response("Sovg‘a topilmadi", { status: 404 });
+        }
+
+        const page = await renderGiftPage(env, gift, url.origin);
+
+        return new Response(page, {
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store"
+          }
+        });
+      } catch (error) {
+        return new Response(
+          "Preview xatosi: " + error.message,
+          { status: 500 }
+        );
+      }
+    }
+
     if (path === "/api/gifts" && request.method === "POST") {
       if (!isAdmin(request, env)) {
         return json({
@@ -632,7 +890,7 @@ export default {
       }
     }
 
-    // Sovg‘ani tahrirlash yoki o‘chirish
+    // Sovg‘ani tahrirlash yoki o‘chirish.
     const giftManage = path.match(/^\/api\/gifts\/([^/]+)$/);
 
     if (giftManage && ["PUT", "DELETE"].includes(request.method)) {
@@ -690,7 +948,6 @@ export default {
         }
 
         if (request.method === "DELETE") {
-          // Avval sovg‘aga tegishli media kalitlarini yig‘amiz.
           const photos = await env.DB.prepare(`
             SELECT image_url
             FROM gift_photos
@@ -722,11 +979,10 @@ export default {
                 }
               }
             } catch {
-              // Noto‘g‘ri media URL bo‘lsa, uni o‘tkazib yuboramiz.
+              // Noto‘g‘ri media URL o‘tkazib yuboriladi.
             }
           }
 
-          // Bog‘langan ma’lumotlarni avval D1 dan o‘chiramiz.
           await env.DB.prepare(
             "DELETE FROM gift_photos WHERE gift_id = ?"
           ).bind(giftId).run();
@@ -743,7 +999,6 @@ export default {
             "DELETE FROM gifts WHERE id = ?"
           ).bind(giftId).run();
 
-          // D1 yozuvlari o‘chirilgach, R2 fayllarini ham tozalashga harakat qilamiz.
           const cleanup = await Promise.allSettled(
             [...keys].map(key => env.MEDIA.delete(key))
           );
@@ -961,7 +1216,7 @@ export default {
       }
     }
 
-    // R2 fayllarini brauzerga chiqarish
+    // R2 fayllarini brauzerga chiqarish.
     if (path.startsWith("/media/") && request.method === "GET") {
       const key = path.slice("/media/".length);
 
@@ -990,6 +1245,7 @@ export default {
       }
     }
 
+    // Eski API havolalari ham saqlanadi.
     if (path.startsWith("/api/gifts/") && request.method === "GET") {
       const slug = path.slice("/api/gifts/".length);
 
@@ -1046,10 +1302,21 @@ export default {
       }
     }
 
-    if (path.startsWith("/gift/") && request.method === "GET") {
-      const slug = path.slice("/gift/".length);
+    // Yangi qisqa havola: /gift-001
+    // Eski havola: /gift/gift-001 ham ishlaydi.
+    let publicSlug = null;
 
-      if (!slug || slug.includes("/")) {
+    if (path.startsWith("/gift/") && request.method === "GET") {
+      publicSlug = path.slice("/gift/".length);
+    } else if (
+      /^\/gift-[a-zA-Z0-9-]+$/.test(path) &&
+      request.method === "GET"
+    ) {
+      publicSlug = path.slice(1);
+    }
+
+    if (publicSlug !== null) {
+      if (!publicSlug || publicSlug.includes("/")) {
         return new Response("Sovg‘a topilmadi", { status: 404 });
       }
 
@@ -1064,7 +1331,7 @@ export default {
             closing_message
           FROM gifts
           WHERE slug=? AND status='published'
-        `).bind(slug).first();
+        `).bind(publicSlug).first();
 
         if (!gift) {
           return new Response("Sovg‘a topilmadi", {
@@ -1072,84 +1339,7 @@ export default {
           });
         }
 
-        const photos = await env.DB.prepare(`
-          SELECT image_url, caption
-          FROM gift_photos
-          WHERE gift_id=?
-          ORDER BY sort_order
-        `).bind(gift.id).all();
-
-        const media = await env.DB.prepare(`
-          SELECT media_type, media_url, title
-          FROM gift_media
-          WHERE gift_id=?
-          ORDER BY created_at
-        `).bind(gift.id).all();
-
-        const photoHtml = photos.results.map(photo =>
-          '<figure><img src="' + escapeHtml(photo.image_url) +
-          '" alt="Sovg‘a rasmi"><figcaption>' +
-          escapeHtml(photo.caption || "") +
-          '</figcaption></figure>'
-        ).join("");
-
-        const mediaHtml = media.results.map(item =>
-          item.media_type === "video"
-            ? '<video controls playsinline src="' +
-              escapeHtml(item.media_url) + '"></video>'
-            : '<audio controls src="' +
-              escapeHtml(item.media_url) + '"></audio>'
-        ).join("");
-
-        const page = `<!DOCTYPE html>
-<html lang="uz">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(gift.greeting_title || "Siz uchun sovg‘a")}</title>
-<style>
-body{
-  margin:0;
-  padding:25px 15px;
-  background:#faf5f5;
-  color:#493943;
-  font-family:Georgia,serif;
-  text-align:center
-}
-main{
-  max-width:700px;
-  margin:25px auto;
-  background:#fff;
-  padding:28px;
-  border-radius:20px
-}
-h1{color:#9b647d}
-p{line-height:1.8;white-space:pre-wrap}
-.gallery figure{margin:20px 0}
-.gallery img,video{
-  width:100%;
-  max-width:560px;
-  border-radius:14px
-}
-figcaption{margin:8px}
-audio{
-  display:block;
-  margin:18px auto;
-  max-width:100%
-}
-</style>
-</head>
-<body>
-<main>
-<h1>${escapeHtml(gift.greeting_title || "Siz uchun sovg‘a")}</h1>
-<h2>${escapeHtml(gift.recipient_name)}</h2>
-<p>${escapeHtml(gift.letter_text || "")}</p>
-<div class="gallery">${photoHtml}</div>
-<div>${mediaHtml}</div>
-<p>${escapeHtml(gift.closing_message || "")}</p>
-</main>
-</body>
-</html>`;
+        const page = await renderGiftPage(env, gift, url.origin);
 
         return new Response(page, {
           headers: {
