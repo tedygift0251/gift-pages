@@ -1,4 +1,5 @@
 import renderTemplate1 from "./templates/template-1.js";
+
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const SESSION_DURATION = 8 * 60 * 60 * 1000;
 const SESSION_COOKIE = "__Host-gift_admin";
@@ -125,7 +126,7 @@ function escapeHtml(value = "") {
   })[char]);
 }
 
-// Sovg‘a sahifasini yaratish: preview va ommaviy sahifa uchun umumiy funksiya.
+// Yangi Premium Romantic shablonni sovg‘a sahifasiga ulash.
 async function renderGiftPage(env, gift, origin) {
   const photos = await env.DB.prepare(`
     SELECT image_url, caption
@@ -141,71 +142,12 @@ async function renderGiftPage(env, gift, origin) {
     ORDER BY created_at
   `).bind(gift.id).all();
 
-  const photoHtml = photos.results.map(photo =>
-    '<figure><img src="' + escapeHtml(photo.image_url) +
-    '" alt="Sovg‘a rasmi"><figcaption>' +
-    escapeHtml(photo.caption || "") +
-    '</figcaption></figure>'
-  ).join("");
-
-  const mediaHtml = media.results.map(item =>
-    item.media_type === "video"
-      ? '<video controls playsinline src="' +
-        escapeHtml(item.media_url) + '"></video>'
-      : '<audio controls src="' +
-        escapeHtml(item.media_url) + '"></audio>'
-  ).join("");
-
-  return `<!DOCTYPE html>
-<html lang="uz">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${escapeHtml(gift.greeting_title || "Siz uchun sovg‘a")}</title>
-<style>
-*{box-sizing:border-box}
-body{
-  margin:0;
-  padding:25px 15px;
-  background:#faf5f5;
-  color:#493943;
-  font-family:Georgia,serif;
-  text-align:center
-}
-main{
-  max-width:700px;
-  margin:25px auto;
-  background:#fff;
-  padding:28px;
-  border-radius:20px
-}
-h1{color:#9b647d}
-p{line-height:1.8;white-space:pre-wrap}
-.gallery figure{margin:20px 0}
-.gallery img,video{
-  width:100%;
-  max-width:560px;
-  border-radius:14px
-}
-figcaption{margin:8px}
-audio{
-  display:block;
-  margin:18px auto;
-  max-width:100%
-}
-</style>
-</head>
-<body>
-<main>
-<h1>${escapeHtml(gift.greeting_title || "Siz uchun sovg‘a")}</h1>
-<h2>${escapeHtml(gift.recipient_name)}</h2>
-<p>${escapeHtml(gift.letter_text || "")}</p>
-<div class="gallery">${photoHtml}</div>
-<div>${mediaHtml}</div>
-<p>${escapeHtml(gift.closing_message || "")}</p>
-</main>
-</body>
-</html>`;
+  return renderTemplate1({
+    gift,
+    photos: photos.results || [],
+    media: media.results || [],
+    escapeHtml
+  });
 }
 
 function adminPage() {
@@ -301,7 +243,6 @@ let giftCache = [];
 
 const statusBox = document.getElementById("status");
 
-// Cookie brauzer tomonidan avtomatik yuboriladi.
 const headers = () => ({});
 
 function showAdminPanel(message) {
@@ -344,7 +285,6 @@ document.getElementById("loginBtn").onclick = async () => {
   }
 };
 
-// Sahifa yangilanganda mavjud cookie tekshiriladi.
 (async function restoreAdminSession() {
   try {
     const response = await fetch("/api/admin/check");
@@ -376,7 +316,6 @@ function fillEditForm() {
     gift.closing_message || "";
 }
 
-// Havola va QR kod maydonlarini yaratish.
 function createLinkArea(gift, card) {
   const area = document.createElement("div");
   area.className = "gift-link-area";
@@ -859,7 +798,6 @@ export default {
       }
     }
 
-    // Admin login: parol tekshiriladi va imzolangan cookie beriladi.
     if (path === "/api/admin/login" && request.method === "POST") {
       if (!env.ADMIN_PASSWORD) {
         return json({
@@ -900,7 +838,7 @@ export default {
 
     if (path === "/api/admin/gifts" && request.method === "GET") {
       if (!(await isAdmin(request, env))) {
-        return json({ success: false }, 401);
+        return json({ success: false, error: "Ruxsat yo‘q" }, 401);
       }
 
       try {
@@ -929,7 +867,6 @@ export default {
       }
     }
 
-    // Admin uchun preview: draft va published sovg‘alarni ko‘rsatadi.
     if (
       path.startsWith("/api/admin/preview/") &&
       request.method === "GET"
@@ -1032,7 +969,6 @@ export default {
       }
     }
 
-    // Sovg‘ani tahrirlash yoki o‘chirish.
     const giftManage = path.match(/^\/api\/gifts\/([^/]+)$/);
 
     if (giftManage && ["PUT", "DELETE"].includes(request.method)) {
@@ -1358,7 +1294,6 @@ export default {
       }
     }
 
-    // R2 fayllarini brauzerga chiqarish.
     if (path.startsWith("/media/") && request.method === "GET") {
       const key = path.slice("/media/".length);
 
@@ -1387,7 +1322,6 @@ export default {
       }
     }
 
-    // Eski API havolalari ham saqlanadi.
     if (path.startsWith("/api/gifts/") && request.method === "GET") {
       const slug = path.slice("/api/gifts/".length);
 
@@ -1444,8 +1378,6 @@ export default {
       }
     }
 
-    // Yangi qisqa havola: /gift-001
-    // Eski havola: /gift/gift-001 ham ishlaydi.
     let publicSlug = null;
 
     if (path.startsWith("/gift/") && request.method === "GET") {
