@@ -1,4 +1,4 @@
-
+import renderTemplate1 from "./templates/template-1.js";
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const SESSION_DURATION = 8 * 60 * 60 * 1000;
 const SESSION_COOKIE = "__Host-gift_admin";
